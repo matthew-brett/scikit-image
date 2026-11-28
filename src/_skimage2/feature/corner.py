@@ -372,6 +372,10 @@ def hessian_matrix_det(image, sigma=1, approximate=True):
     would expect. The downside is that the result for `sigma` less than `3`
     is not accurate, i.e., not similar to the result obtained if someone
     computed the Hessian and took its determinant.
+
+    For 2D images when ``approximate=False``, and for 3D images, the
+    determinant is the closed form for a symmetric matrix. Images with four
+    or more dimensions use ``numpy.linalg.det``.
     """
     image = img_as_float(image)
     float_dtype = _supported_float_type(image.dtype)
@@ -379,11 +383,10 @@ def hessian_matrix_det(image, sigma=1, approximate=True):
     if image.ndim == 2 and approximate:
         integral = integral_image(image)
         return np.array(_hessian_matrix_det(integral, sigma))
-    else:  # slower brute-force implementation for nD images
-        hessian_mat_array = _symmetric_image(
-            hessian_matrix(image, sigma, use_gaussian_derivatives=False)
-        )
-        return np.linalg.det(hessian_mat_array)
+    hessian_elems = hessian_matrix(image, sigma, use_gaussian_derivatives=False)
+    if image.ndim in (2, 3):
+        return _symmetric_det(hessian_elems)
+    return np.linalg.det(_symmetric_image(hessian_elems))
 
 
 def _symmetric_compute_eigenvalues(S_elems):
@@ -418,6 +421,42 @@ def _symmetric_compute_eigenvalues(S_elems):
         eigs = np.linalg.eigvalsh(matrices)[..., ::-1]
         leading_axes = tuple(range(eigs.ndim - 1))
         return np.transpose(eigs, (eigs.ndim - 1,) + leading_axes)
+
+
+def _symmetric_det(S_elems):
+    """Determinant of a symmetric 2×2 or 3×3 from its upper triangle.
+
+    Parameters
+    ----------
+    S_elems : list of ndarray
+        Upper-triangle elements, as returned by `hessian_matrix` or
+        `structure_tensor`. Three elements is 2D, six is 3D, in
+        ``combinations_with_replacement`` order.
+
+    Returns
+    -------
+    det : ndarray
+        Determinant at each coordinate, in the dtype of ``S_elems``.
+
+    Notes
+    -----
+    Products are computed in float64 and cast back. That is the precision
+    ``np.linalg.det`` uses.
+    """
+    dtype = S_elems[0].dtype
+    elems = [np.asarray(elem, dtype=np.float64) for elem in S_elems]
+    if len(elems) == 3:
+        a, off, b = elems
+        det = a * b - off * off
+    elif len(elems) == 6:
+        a, d, e, b, f, c = elems
+        det = a * (b * c - f * f) - d * (d * c - e * f) + e * (d * f - b * e)
+    else:
+        raise ValueError(
+            "closed-form determinant is only implemented for 2D and 3D "
+            f"symmetric matrices; got {len(S_elems)} upper-triangle elements"
+        )
+    return det.astype(dtype, copy=False)
 
 
 def _symmetric_image(S_elems):

@@ -1,6 +1,11 @@
 import numpy as np
 import pytest
-from numpy.testing import assert_almost_equal, assert_array_equal, assert_equal
+from numpy.testing import (
+    assert_allclose,
+    assert_almost_equal,
+    assert_array_equal,
+    assert_equal,
+)
 
 from _skimage2 import data, draw, img_as_float, measure
 from _skimage2._shared.testing import run_in_parallel
@@ -24,6 +29,7 @@ from _skimage2.feature import (
     structure_tensor,
     structure_tensor_eigenvalues,
 )
+from _skimage2.feature.corner import _symmetric_det, _symmetric_image
 from _skimage2.morphology import footprint_rectangle, octagon
 
 
@@ -427,6 +433,76 @@ def test_hessian_matrix_det_3d(im3d, dtype):
     assert lowest < highest
     assert response[lowest] < 0
     assert response[highest] > 0
+
+
+def _integer_upper_triangle(rng, n, ndim):
+    """`n` integer upper triangles, entries in -40..40, and their exact dets."""
+    n_unique = ndim * (ndim + 1) // 2
+    entries = rng.integers(-40, 41, size=(n, n_unique))
+    if ndim == 2:
+        a, off, b = entries.T
+        exact = a * b - off * off
+    else:
+        a, d, e, b, f, c = entries.T
+        exact = a * (b * c - f * f) - d * (d * c - e * f) + e * (d * f - b * e)
+    elems = [entries[:, i].astype(np.float64) for i in range(n_unique)]
+    return elems, exact.astype(np.float64)
+
+
+def test_symmetric_det_exact_on_integers():
+    # Entries and determinants fit in the 53-bit mantissa, so the closed
+    # form can equal the integer determinant.
+    rng = np.random.default_rng(0)
+    for ndim in (2, 3):
+        elems, exact = _integer_upper_triangle(rng, n=200, ndim=ndim)
+        assert_array_equal(_symmetric_det(elems), exact)
+
+
+def test_symmetric_det_float32_matches_linalg():
+    rng = np.random.default_rng(1)
+    raw = rng.normal(size=(300, 6)).astype(np.float32)
+    elems = list(raw.T)
+    got = _symmetric_det(elems)
+    a, d, e, b, f, c = elems
+    # `_symmetric_image` takes the matrix order from the array ndim, so a
+    # batch of entries has to be assembled here.
+    full = np.empty((300, 3, 3), np.float32)
+    full[:, 0, 0] = a
+    full[:, 0, 1] = d
+    full[:, 0, 2] = e
+    full[:, 1, 0] = d
+    full[:, 1, 1] = b
+    full[:, 1, 2] = f
+    full[:, 2, 0] = e
+    full[:, 2, 1] = f
+    full[:, 2, 2] = c
+    assert got.dtype == np.float32
+    assert_array_equal(got, np.linalg.det(full))
+
+
+@pytest.mark.parametrize('shape', [(32, 40), (12, 14, 16)])
+@pytest.mark.parametrize('dtype', [np.float32, np.float64])
+def test_hessian_matrix_det_closed_form_matches_linalg(shape, dtype):
+    rng = np.random.default_rng(2)
+    image = rng.random(shape).astype(dtype)
+    kwargs = {'approximate': False} if len(shape) == 2 else {}
+    got = hessian_matrix_det(image, sigma=1.5, **kwargs)
+    elems = hessian_matrix(image, sigma=1.5, use_gaussian_derivatives=False)
+    reference = np.linalg.det(_symmetric_image(elems))
+    assert got.shape == image.shape
+    assert got.dtype == reference.dtype == _supported_float_type(dtype)
+    # The closed form and LAPACK differ by rounding. A wrong polynomial
+    # would miss by a relative error near 1.
+    assert_allclose(got, reference, rtol=1e-6, atol=1e-12)
+
+
+def test_hessian_matrix_det_4d_matches_linalg():
+    rng = np.random.default_rng(3)
+    image = rng.random((5, 5, 5, 5))
+    got = hessian_matrix_det(image, sigma=0.6)
+    elems = hessian_matrix(image, sigma=0.6, use_gaussian_derivatives=False)
+    reference = np.linalg.det(_symmetric_image(elems))
+    assert_array_equal(got, reference)
 
 
 @pytest.mark.filterwarnings(
