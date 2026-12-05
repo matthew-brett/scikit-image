@@ -198,7 +198,8 @@ def test_v1_classes_are_v1():
         if cls.__module__.split('.')[0] == 'skimage':
             continue  # cls already v1
         # Exceptions stay shared, so that v1 code can catch them from v2 code.
-        if not issubclass(cls, BaseException):
+        # Protocols stay shared; they only describe other classes.
+        if not (issubclass(cls, BaseException) or getattr(cls, '_is_protocol', False)):
             v2.append(name)
     assert v2 == []
 
@@ -259,7 +260,7 @@ def test_v1_shim_classes_findable():
     # Every public shim class is at its module and name, for pickle and doctests.
     _v1_classes()  # Import all v1 shim modules.
     lost = []
-    for shim_class in _IMPL_TO_SHIM.values():
+    for shim_class in list(_IMPL_TO_SHIM.values()):
         if shim_class.__module__.startswith('skimage.tests'):
             continue  # Made by tests of the shim machinery.
         if shim_class.__qualname__.startswith('_'):
@@ -268,3 +269,14 @@ def test_v1_shim_classes_findable():
         if getattr(module, shim_class.__qualname__, None) is not shim_class:
             lost.append(f'{shim_class.__module__}.{shim_class.__qualname__}')
     assert lost == []
+
+
+def test_shim_classes_add_no_instance_state():
+    # `as_shim` changes `__class__`, so shim classes must build instances as
+    # their implementation classes do.  Doctest copies of `__init__` share the
+    # code of the original.
+    _v1_classes()  # Import all v1 shim modules.
+    for impl_class, shim_class in list(_IMPL_TO_SHIM.items()):
+        for name in ('__init__', '__new__'):
+            impl_code = getattr(getattr(impl_class, name), '__code__', None)
+            assert getattr(getattr(shim_class, name), '__code__', None) is impl_code
