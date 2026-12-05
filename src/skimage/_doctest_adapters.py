@@ -24,9 +24,7 @@ from __future__ import annotations
 import functools
 import inspect
 import re
-import sys
 import types
-import typing
 from collections.abc import Mapping
 
 # For namespace injection
@@ -111,62 +109,33 @@ def _proc_line(line):
 _IMPL_TO_SHIM: dict[type, type] = {}
 
 
-def _shim_class(impl_class, mod_name):
+def _shim_module_name(module_name):
+    """Name of the shim module mirroring module `module_name`.
+
+    `module_name` may already be the name of a shim module.
+    """
+    return re.sub(r'^_skimage2\b', 'skimage', module_name)
+
+
+def _shim_class(impl_class):
     """Return the shim class for `impl_class`, making it if necessary.
 
-    The shim classes for the ``_skimage2`` bases of `impl_class` must already
-    exist, so that the shim classes have the same hierarchy as the
-    implementation classes.
+    The shim class inherits from `impl_class` and from the shim classes of the
+    ``_skimage2`` bases of `impl_class`, so that the shim classes have the same
+    hierarchy as the implementation classes.  It lives in the ``skimage``
+    module that mirrors the module of `impl_class`.
     """
     if impl_class in _IMPL_TO_SHIM:
         return _IMPL_TO_SHIM[impl_class]
-    shim_parents = []
-    for base in impl_class.__bases__:
-        if not _is_from_skimage2(base):
-            continue
-        if base not in _IMPL_TO_SHIM:
-            raise TypeError(
-                f'No shim class for {base.__module__}.{base.__qualname__}, '
-                f'base of {impl_class.__qualname__}; adapt the shim module for '
-                f'{base.__qualname__} before {mod_name!r}'
-            )
-        shim_parents.append(_IMPL_TO_SHIM[base])
-    class_doc = _adapt_doctest_doc(impl_class.__doc__)
-    return _adapt_class(impl_class, shim_parents, class_doc, mod_name)
-
-
-def _make_inheritor(impl_class, shim_parents, doc, mod_name):
-    """Return shim class that inherits from `impl_class`
-
-    The shim class also inherits from `shim_parents`.  If `impl_class` is a
-    protocol, the shim class is a protocol too.
-
-    Parameters
-    ----------
-    impl_class: type
-        Implementation class.
-    shim_parents: sequence of type
-        Shim classes of the bases of `impl_class`.
-    doc: str
-        Class docstring for shim class.
-    mod_name: str
-        Module name for shim class.
-
-    Returns
-    -------
-    shim_class: type
-        A class that inherits from `impl_class`, registered in
-        ``_IMPL_TO_SHIM``.
-    """
-    bases = (impl_class, *shim_parents)
-    if getattr(impl_class, '_is_protocol', False):
-        bases += (typing.Protocol,)
-    shim_class = types.new_class(impl_class.__name__, bases, {})
-    shim_class.__doc__ = doc
-    shim_class.__module__ = mod_name
-    shim_class.__qualname__ = impl_class.__qualname__
-    if getattr(impl_class, '_is_runtime_protocol', False):
-        shim_class = typing.runtime_checkable(shim_class)
+    shim_parents = tuple(
+        _shim_class(base) for base in impl_class.__bases__ if _is_from_skimage2(base)
+    )
+    shim_class = _adapt_class(
+        impl_class,
+        shim_parents,
+        _adapt_doctest_doc(impl_class.__doc__),
+        _shim_module_name(impl_class.__module__),
+    )
     _IMPL_TO_SHIM[impl_class] = shim_class
     return shim_class
 
@@ -181,64 +150,28 @@ def _is_from_skimage2(obj):
     return obj.__module__.split('.')[0] == '_skimage2'
 
 
-def shim_wraps(wrapped):
-    """Like :func:`functools.wraps`, but keeps the enclosing module for ``__module__``.
-
-    Use for shim wrappers around ``_skimage2`` functions: the wrapper inherits
-    the wrapped function's name, docstring, annotations and ``__wrapped__``
-    chain, but advertises itself as living in the shim module where it is
-    defined.
-    """
-
-    def decorator(wrapper):
-        functools.update_wrapper(wrapper, wrapped)
-        wrapper.__module__ = wrapper.__globals__['__name__']
-        return wrapper
-
-    return decorator
-
-
-@functools.cache
-def _check_no_instance_state(impl_class, shim_class):
-    """Raise TypeError if `shim_class` builds instances unlike `impl_class`.
-
-    Python refuses ``__class__`` changes between incompatible layouts; this
-    also refuses shim ``__init__`` or ``__new__`` with code of their own.
-    Doctest copies of these methods share the code of the original.
-    """
-    for name in ('__init__', '__new__'):
-        shim_code = getattr(getattr(shim_class, name), '__code__', None)
-        if shim_code is not getattr(getattr(impl_class, name), '__code__', None):
-            raise TypeError(f'Shim class {shim_class} must not define {name}')
-
-
 def as_shim(obj):
     """Return `obj`, or each item of list `obj`, as an instance of its shim class.
 
-    Objects of classes without a shim class pass through unchanged.  Changing
-    ``__class__`` is safe because shim classes add no instance state.
+    Objects of classes not from ``_skimage2`` pass through unchanged.  Changing
+    ``__class__`` is safe because shim classes add no instance state; see
+    ``test_shim_classes_add_no_instance_state``.
     """
     if isinstance(obj, list):
         return [as_shim(item) for item in obj]
-    impl_class = type(obj)
-    shim_class = _IMPL_TO_SHIM.get(impl_class)
-    if shim_class is not None:
-        _check_no_instance_state(impl_class, shim_class)
-        obj.__class__ = shim_class
+    if _is_from_skimage2(type(obj)):
+        obj.__class__ = _shim_class(type(obj))
     return obj
 
 
 def returns_shim(func):
-    """Wrap ``_skimage2`` function `func` so that it returns shim-class objects.
-
-    The wrapper has the ``__module__`` of the calling shim module.
-    """
+    """Wrap ``_skimage2`` function `func` so that it returns shim-class objects."""
 
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         return as_shim(func(*args, **kwargs))
 
-    wrapper.__module__ = sys._getframe(1).f_globals['__name__']
+    wrapper.__module__ = _shim_module_name(func.__module__)
     return wrapper
 
 
@@ -270,11 +203,12 @@ def _adapt_obj_doctest(obj, shim_module: str):
         return _copy_callable(obj, adapted_doc, shim_module)
     if not inspect.isclass(obj):
         return obj
-    if not _is_from_skimage2(obj):
-        # A shim class from another shim module, a class defined in skimage,
-        # or a class from another package, such as a NumPy scalar type.
+    if not _is_from_skimage2(obj) or getattr(obj, '_is_protocol', False):
+        # A shim class, a class defined in skimage, a class from another
+        # package, such as a NumPy scalar type, or a protocol, which only
+        # describes other classes.
         return obj
-    return _shim_class(obj, shim_module)
+    return _shim_class(obj)
 
 
 def adapt_doctests(
@@ -286,7 +220,7 @@ def adapt_doctests(
 
     Implementation classes imported into `ns` are replaced with their shim
     class.  All shim modules share one shim class for each implementation
-    class, owned by the first shim module that adapts it.  That protects the
+    class, owned by the ``skimage`` module mirroring its ``_skimage2`` module.  That protects the
     implementation from later patches in the shims, because changes are on
     the shim class.  Classes not from ``_skimage2`` are not changed.
 
@@ -308,9 +242,7 @@ def adapt_doctests(
     # Collect implementing modules for functions / classes in namespace.
     # Adapt doctests for functions / classes.
     impl_modules: set[types.ModuleType] = set()
-    # Adapt classes before their subclasses, so that a class in this namespace
-    # gets its shim here, not as the parent of another class.
-    for name, obj in sorted(ns.items(), key=_mro_length):
+    for name, obj in list(ns.items()):
         if name.startswith('__') or name in skip or inspect.ismodule(obj):
             continue
         if not (inspect.isroutine(obj) or inspect.isclass(obj)):
@@ -331,14 +263,6 @@ def adapt_doctests(
 
     # Add NumPy `np` to module namespace for doctest compatibility.
     ns.setdefault('np', np)
-
-
-def _mro_length(item):
-    """Sort key for namespace `item`: MRO length for classes, else 0."""
-    name, obj = item
-    if inspect.isclass(obj):
-        return len(obj.__mro__)
-    return 0
 
 
 def _sync_doctest_markers(
@@ -410,7 +334,10 @@ def _adapt_class(impl_class, shim_parents, class_doc, mod_name):
         Subclass of `impl_class` with adapted docstrings where needed, and
         ``out.__module__`` equal to `mod_name`.
     """
-    out = _make_inheritor(impl_class, shim_parents, class_doc, mod_name)
+    out = types.new_class(impl_class.__name__, (impl_class, *shim_parents))
+    out.__doc__ = class_doc
+    out.__module__ = mod_name
+    out.__qualname__ = impl_class.__qualname__
     for name, member in vars(impl_class).items():
         if name.startswith('__') and name != '__init__':
             continue

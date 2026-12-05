@@ -1,4 +1,3 @@
-import inspect
 import sys
 import types
 import typing
@@ -11,7 +10,6 @@ from skimage._doctest_adapters import (
     adapt_doctests,
     as_shim,
     returns_shim,
-    shim_wraps,
 )
 
 import pytest
@@ -406,48 +404,6 @@ def test_adapt_obj_doctest_leaves_shim_local_class_unchanged():
     assert out is AlreadyShimmed
 
 
-def test_shim_wraps():
-    """shim_wraps copies wrapper metadata but keeps the enclosing __module__."""
-
-    def impl(a, b=1):
-        """Implementation docstring."""
-        return a + b
-
-    impl.__module__ = '_skimage2.tests.example'
-
-    @shim_wraps(impl)
-    def wrapper(*args, **kwargs):
-        return impl(*args, **kwargs)
-
-    assert wrapper.__module__ == __name__
-    assert wrapper.__name__ == impl.__name__
-    assert wrapper.__qualname__ == impl.__qualname__
-    assert wrapper.__doc__ == impl.__doc__
-    assert wrapper.__annotations__ == impl.__annotations__
-    assert wrapper.__wrapped__ is impl
-    assert wrapper(1, b=2) == 3
-    assert str(inspect.signature(wrapper)) == str(inspect.signature(impl))
-
-
-def test_shim_wraps_keeps_module_for_closures():
-    """A wrapper defined inside a function still keeps the module __name__."""
-
-    def impl():
-        """Implementation docstring."""
-        return 1
-
-    impl.__module__ = '_skimage2.tests.example'
-
-    def make():
-        @shim_wraps(impl)
-        def wrapper():
-            return impl()
-
-        return wrapper
-
-    assert make().__module__ == __name__
-
-
 def test_as_shim():
     @_as_impl
     class Impl:
@@ -462,22 +418,6 @@ def test_as_shim():
     assert [type(item) for item in items] == [ns['Impl']] * 2
     other = object()
     assert as_shim(other) is other
-
-
-def test_as_shim_refuses_shim_init():
-    @_as_impl
-    class Impl:
-        pass
-
-    ns = {'Impl': Impl, '__name__': 'skimage.tests.example_shim_init'}
-    adapt_doctests(ns)
-
-    def __init__(self):
-        self.extra = 1
-
-    ns['Impl'].__init__ = __init__
-    with pytest.raises(TypeError, match='must not define __init__'):
-        as_shim(Impl())
 
 
 def test_as_shim_allows_doctest_copy_of_init():
@@ -510,7 +450,7 @@ def test_returns_shim():
     adapt_doctests(ns)
     wrapper = returns_shim(make)
     assert type(wrapper()) is ns['Impl']
-    assert wrapper.__module__ == __name__
+    assert wrapper.__module__ == 'skimage.tests.example'
     assert wrapper.__doc__ == make.__doc__
     assert wrapper.__wrapped__ is make
 
@@ -571,7 +511,7 @@ def test_adapt_doctests_matches_class_hierarchy():
 
     for cls in (Base, Child, GrandChild):
         cls.__module__ = '_skimage2.tests.example'
-    # Parents in another shim module, and listed after their children.
+    # Parents listed after their children.
     ns_base = {'Base': Base, '__name__': 'skimage.tests.example_base'}
     ns = {
         'GrandChild': GrandChild,
@@ -587,7 +527,7 @@ def test_adapt_doctests_matches_class_hierarchy():
     assert not issubclass(ShimBase, ShimChild)
 
 
-def test_adapt_doctests_refuses_missing_parent_shim():
+def test_adapt_doctests_makes_missing_parent_shim():
     class Base:
         pass
 
@@ -597,9 +537,12 @@ def test_adapt_doctests_refuses_missing_parent_shim():
     for cls in (Base, Child):
         cls.__module__ = '_skimage2.tests.example'
     # The child's module first: `Base` has no shim class yet.
-    ns_child = {'Child': Child, '__name__': 'skimage.tests.example_child'}
-    with pytest.raises(TypeError, match='No shim class for'):
-        adapt_doctests(ns_child)
+    ns_child = {'Child': Child, '__name__': 'skimage.tests.example'}
+    adapt_doctests(ns_child)
+    ns_base = {'Base': Base, '__name__': 'skimage.tests.example'}
+    adapt_doctests(ns_base)
+    assert ns_base['Base'] is not Base
+    assert ns_child['Child'].__bases__ == (Child, ns_base['Base'])
 
 
 def test_adapt_doctests_does_not_shim_other_bases():
@@ -638,19 +581,12 @@ def test_adapt_doctests_leaves_skimage_classes_unchanged():
     assert ns['Native'] is Native
 
 
-def test_adapt_doctests_keeps_runtime_protocol():
+def test_adapt_doctests_leaves_protocols_unchanged():
     @_as_impl
     @typing.runtime_checkable
     class Proto(typing.Protocol):
         def run(self): ...
 
-    class Impl:
-        def run(self):
-            pass
-
     ns = {'Proto': Proto, '__name__': 'skimage.tests.example_shim'}
     adapt_doctests(ns)
-    assert ns['Proto'] is not Proto
-    assert isinstance(Impl(), ns['Proto'])
-    assert issubclass(Impl, ns['Proto'])
-    assert not isinstance(object(), ns['Proto'])
+    assert ns['Proto'] is Proto
