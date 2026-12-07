@@ -13,8 +13,10 @@ from _skimage2.transform._geometric import (
     matrix_transform as matrix_transform,
 )  # noqa: F401
 
+# `_HMatrixTransform` is unused, but importing it claims its shim class.
 from _skimage2.transform._geometric import (  # noqa: F401
     _GeometricTransform,
+    _HMatrixTransform,
     _affine_matrix_from_vector,
     _append_homogeneous_dim,
     _apply_homogeneous,

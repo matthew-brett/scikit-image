@@ -276,17 +276,16 @@ def test_v1_class_hierarchy_frozen():
 
 
 def test_v1_shim_classes_findable():
-    # Each shim class is at its module and name, for pickle and doctests.
-    # Only private base classes may have no shim module to export them.
+    # Each shim class is claimed, and at its module and name, for pickle and
+    # doctests.
     _v1_classes()  # Import all v1 shim modules.
     lost = []
-    for shim_class in list(_IMPL_TO_SHIM.values()):
-        name = shim_class.__qualname__
-        if shim_class.__module__.startswith('skimage.tests'):
+    for impl_class, shim_class in list(_IMPL_TO_SHIM.items()):
+        if impl_class.__module__.startswith('_skimage2.tests'):
             continue  # Made by tests of the shim machinery.
+        name = shim_class.__qualname__
         if shim_class in _UNCLAIMED:
-            if not name.startswith('_'):
-                lost.append(f'unclaimed {name}')
+            lost.append(f'unclaimed {name}')
             continue
         module = importlib.import_module(shim_class.__module__)
         if getattr(module, name, None) is not shim_class:

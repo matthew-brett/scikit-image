@@ -126,7 +126,7 @@ def test_adapt_obj_doctest_class_uses_proxy_without_mutating_impl():
     assert bound is not Impl
     assert issubclass(bound, Impl)
     assert bound.__doc__ == in_doc.replace('_skimage2', 'skimage')
-    assert bound.__module__ == 'skimage.tests.example'
+    assert bound.__module__ is None  # Unclaimed.
 
 
 @skip_if_pyopt2
@@ -375,7 +375,7 @@ def test_adapt_obj_doctest_always_wraps_class_without_doc_rewrite():
     proxy = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example')
     assert proxy is not Impl
     assert issubclass(proxy, Impl)
-    assert proxy.__module__ == 'skimage.tests.example'
+    assert proxy.__module__ is None  # Unclaimed.
     assert proxy.__doc__ == Impl.__doc__
     # "method" defined in Impl, but not proxy class.
     assert 'method' in vars(Impl)
@@ -391,7 +391,7 @@ def test_adapt_obj_doctest_always_wraps_class_with_none_doc():
     proxy = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example')
     assert proxy is not Impl
     assert issubclass(proxy, Impl)
-    assert proxy.__module__ == 'skimage.tests.example'
+    assert proxy.__module__ is None  # Unclaimed.
     assert proxy.__doc__ is None
 
 
@@ -545,6 +545,7 @@ def test_adapt_doctests_makes_missing_parent_shim():
     ShimBase = ShimChild.__bases__[1]
     assert ShimChild.__bases__ == (Child, ShimBase)
     assert ShimChild.__module__ == 'skimage.tests.example_child'
+    assert ShimBase.__module__ is None  # Unclaimed.
     # The shim module for `Base` claims the shim class made for `Child`.
     ns_base = {'Base': Base, '__name__': 'skimage.tests.example_base'}
     adapt_doctests(ns_base)
