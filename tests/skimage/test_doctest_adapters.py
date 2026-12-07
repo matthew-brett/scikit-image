@@ -4,6 +4,7 @@ import typing
 
 import numpy as np
 
+from skimage import _doctest_adapters
 from skimage._doctest_adapters import (
     _adapt_doctest_doc,
     _adapt_obj_doctest,
@@ -615,3 +616,66 @@ def test_adapt_doctests_leaves_protocols_unchanged():
     ns = {'Proto': Proto, '__name__': 'skimage.tests.example_shim'}
     adapt_doctests(ns)
     assert ns['Proto'] is Proto
+
+
+def test_v1_class_names_empty():
+    # Fill `_V1_CLASS_NAMES` only when `_skimage2` renames a v1 class.
+    assert _doctest_adapters._V1_CLASS_NAMES == {}
+
+
+@skip_if_pyopt2
+def test_adapt_doctests_renames_class(monkeypatch):
+    monkeypatch.setitem(_doctest_adapters._V1_CLASS_NAMES, 'NewName', 'OldName')
+
+    @_as_impl
+    class NewName:
+        """Renamed class; NewName in prose stays.
+
+        >>> obj = ski2.tests.NewName()
+        >>> NewNameOther = 1
+        """
+
+        def method(self):
+            """>>> ski2.tests.NewName().method()"""
+
+        def plain(self):
+            """No doctests."""
+
+    # The shim module imports the class under its v1 name.
+    ns = {'OldName': NewName, '__name__': 'skimage.tests.example_renamed'}
+    adapt_doctests(ns)
+    shim = ns['OldName']
+    assert shim.__name__ == shim.__qualname__ == 'OldName'
+    # The v1 name claims the shim class.
+    assert shim.__module__ == 'skimage.tests.example_renamed'
+    # Doctests use the v1 name; prose and longer names stay.
+    assert shim.__doc__ == (
+        """Renamed class; NewName in prose stays.
+
+        >>> obj = ski.tests.OldName()
+        >>> NewNameOther = 1
+        """
+    )
+    assert shim.method.__doc__ == '>>> ski.tests.OldName().method()'
+    assert shim.method.__qualname__ == 'OldName.method'
+    assert 'plain' not in vars(shim)  # No copy, so no rename.
+    # The implementation is unchanged.
+    assert NewName.__name__ == 'NewName'
+    assert NewName.method.__qualname__.endswith('<locals>.NewName.method')
+    assert type(as_shim(NewName())) is shim
+
+
+def test_adapt_doctests_rename_does_not_claim_by_new_name(monkeypatch):
+    monkeypatch.setitem(_doctest_adapters._V1_CLASS_NAMES, 'NewName', 'OldName')
+
+    @_as_impl
+    class NewName:
+        pass
+
+    # A shim module that imports the class under its `_skimage2` name.
+    ns_new = {'NewName': NewName, '__name__': 'skimage.tests.example_new_name'}
+    adapt_doctests(ns_new)
+    ns_old = {'OldName': NewName, '__name__': 'skimage.tests.example_old_name'}
+    adapt_doctests(ns_old)
+    assert ns_new['NewName'] is ns_old['OldName']
+    assert ns_old['OldName'].__module__ == 'skimage.tests.example_old_name'

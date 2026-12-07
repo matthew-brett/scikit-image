@@ -24,7 +24,7 @@ from _skimage2.transform._geometric import (  # noqa: F401
 )
 
 
-from skimage._doctest_adapters import adapt_doctests, returns_shim
+from skimage._doctest_adapters import adapt_doctests, returns_shim, _shim_class
 
 adapt_doctests(globals())
 
@@ -34,7 +34,7 @@ ProjectiveTransform.__add__ = returns_shim(ProjectiveTransform.__add__, __name__
 
 
 # Refill transforms from our own (shimmed) transform definitions.
-TRANSFORMS = {k: globals()[v.__name__] for k, v in _SKI2_TRANSFORMS.items()}
+TRANSFORMS = {k: _shim_class(v) for k, v in _SKI2_TRANSFORMS.items()}
 
 PiecewiseAffineTransform._affine_class = AffineTransform
 

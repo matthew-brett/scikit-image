@@ -98,7 +98,18 @@ def _adapt_doctest_doc(doc: str | None) -> str | None:
 def _proc_line(line):
     for regx, subs in _SEARCH_REP_PAIRS:
         line = regx.sub(subs, line)
+    for impl_name, v1_name in _V1_CLASS_NAMES.items():
+        line = re.sub(rf'\b{impl_name}\b', v1_name, line)
     return line
+
+
+# Frozen v1 names of renamed `_skimage2` classes, as {`_skimage2` name: v1
+# name}.  The v1 shim module imports a renamed class under its v1 name, as in
+# ``from _skimage2.transform import Affine as AffineTransform``.  Its shim
+# class gets the v1 name, so that the shim module claims it (see "Shim
+# classes" below), and doctests use the v1 name.  Doctest lines are rewritten
+# by whole word, so the `_skimage2` name should not also be a common word.
+_V1_CLASS_NAMES: dict[str, str] = {}
 
 
 # Shim classes
@@ -145,8 +156,9 @@ def _shim_class(impl_class):
     shim_parents = [
         _shim_class(base) for base in impl_class.__bases__ if _is_from_skimage2(base)
     ]
-    shim_class = types.new_class(impl_class.__name__, (impl_class, *shim_parents))
-    shim_class.__qualname__ = impl_class.__qualname__
+    v1_name = _V1_CLASS_NAMES.get(impl_class.__name__, impl_class.__name__)
+    shim_class = types.new_class(v1_name, (impl_class, *shim_parents))
+    shim_class.__qualname__ = v1_name
     shim_class.__doc__ = _adapt_doctest_doc(impl_class.__doc__)
     # Step 1: guess the module, until a shim module claims the class.
     shim_class.__module__ = 'skimage' + impl_class.__module__.removeprefix('_skimage2')
@@ -173,6 +185,7 @@ def _add_adapted_methods(shim_class, impl_class):
         if adapted_doc == func.__doc__:
             continue
         func_copy = _copy_callable(func, adapted_doc, shim_class.__module__)
+        func_copy.__qualname__ = f'{shim_class.__qualname__}.{func.__name__}'
         setattr(shim_class, name, type(member)(func_copy) if is_wrapped else func_copy)
 
 
