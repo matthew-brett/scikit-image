@@ -109,10 +109,28 @@ def _proc_line(line):
 # shim classes of the `_skimage2` bases, so the shim classes have the same
 # hierarchy as the implementation classes.
 #
-# The first shim module that exports a class under its own name owns its shim
-# class (see `_claim`).  The shim class cannot take its module from the
-# `_skimage2` class, because the v1 API is frozen, but `_skimage2` modules may
-# change.
+# Each shim class needs a ``__module__`` where it can be found under its own
+# name, for pickle, ``repr`` and doctest collection.  That must be a v1
+# (``skimage``) module.  We cannot derive it from the module of the `_skimage2`
+# class, because the v1 API is frozen, but `_skimage2` modules may be renamed,
+# split or merged.  Instead, we set the module in two steps:
+#
+# 1. Guess.  `_shim_class` makes a shim class whenever one is first needed:
+#    for a class in a shim module namespace, for a parent of another shim
+#    class, or for an object passed to `as_shim`.  It gives the new class a
+#    provisional ``__module__``: the ``skimage`` module that mirrors the
+#    `_skimage2` module of the class.  That guess is right until `_skimage2`
+#    is reorganized.  The new class goes into `_UNCLAIMED`.
+# 2. Claim.  When `adapt_doctests` finds a class exported under its own name
+#    in a shim module namespace, that shim module claims the shim class (see
+#    `_claim`), which sets the real ``__module__``.  The first such module
+#    wins; later ones get the same shim class, but don't claim it.
+#
+# So a `_skimage2` rename needs only a new import path in the shim module.
+# Between the two steps, the guessed ``__module__`` may not exist.  That only
+# matters for a class made before its owning shim module is imported, such as
+# a base class.  `test_v1_shim_classes_findable` checks that every public
+# shim class is claimed, once all shim modules are imported.
 
 # Shim class for each implementation class.
 _IMPL_TO_SHIM: dict[type, type] = {}
@@ -130,7 +148,7 @@ def _shim_class(impl_class):
     shim_class = types.new_class(impl_class.__name__, (impl_class, *shim_parents))
     shim_class.__qualname__ = impl_class.__qualname__
     shim_class.__doc__ = _adapt_doctest_doc(impl_class.__doc__)
-    # Until a shim module claims the class, guess its module.
+    # Step 1: guess the module, until a shim module claims the class.
     shim_class.__module__ = 'skimage' + impl_class.__module__.removeprefix('_skimage2')
     _add_adapted_methods(shim_class, impl_class)
     _IMPL_TO_SHIM[impl_class] = shim_class
@@ -159,7 +177,11 @@ def _add_adapted_methods(shim_class, impl_class):
 
 
 def _claim(shim_class, mod_name):
-    """Make module `mod_name` the owner of unclaimed `shim_class`."""
+    """Make module `mod_name` the owner of unclaimed `shim_class` (step 2).
+
+    The method copies with adapted doctests got the guessed module too, so
+    they move with the class.
+    """
     _UNCLAIMED.remove(shim_class)
     shim_class.__module__ = mod_name
     for member in vars(shim_class).values():
@@ -276,6 +298,8 @@ def adapt_doctests(
         if impl_module is not None:
             impl_modules.add(impl_module)
         adapted = _adapt_obj_doctest(obj, shim_module=shim_module)
+        # Step 2 of "Shim classes" above: the first shim module exporting a
+        # shim class under its own name claims it.  An alias does not claim.
         if adapted in _UNCLAIMED and name == adapted.__name__:
             _claim(adapted, shim_module)
         ns[name] = adapted
