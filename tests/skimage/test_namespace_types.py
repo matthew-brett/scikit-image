@@ -10,7 +10,7 @@ import pytest
 import _skimage2
 import skimage
 from _skimage2.transform._geometric import TRANSFORMS
-from skimage._doctest_adapters import _IMPL_TO_SHIM
+from skimage._doctest_adapters import _IMPL_TO_SHIM, _UNCLAIMED
 
 
 SRC = np.array(
@@ -257,14 +257,18 @@ def test_v1_class_hierarchy_frozen():
 
 
 def test_v1_shim_classes_findable():
-    # Every public shim class is at its module and name, for pickle and doctests.
+    # Every shim class is at its module and name, for pickle and doctests.
     _v1_classes()  # Import all v1 shim modules.
     lost = []
     for shim_class in list(_IMPL_TO_SHIM.values()):
         if shim_class.__module__.startswith('skimage.tests'):
             continue  # Made by tests of the shim machinery.
-        if shim_class.__qualname__.startswith('_'):
-            continue  # Private classes need not be importable.
+        if shim_class in _UNCLAIMED:
+            # Only private base classes need no shim module to export them.
+            if shim_class.__qualname__.startswith('_'):
+                continue
+            lost.append(f'unclaimed {shim_class.__qualname__}')
+            continue
         module = importlib.import_module(shim_class.__module__)
         if getattr(module, shim_class.__qualname__, None) is not shim_class:
             lost.append(f'{shim_class.__module__}.{shim_class.__qualname__}')

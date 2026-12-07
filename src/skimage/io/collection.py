@@ -30,7 +30,7 @@ _ski2_imread_collection_wrapper = imread_collection_wrapper
 
 @functools.wraps(_ski2_imread_collection_wrapper)
 def imread_collection_wrapper(imread):
-    return returns_shim(_ski2_imread_collection_wrapper(imread))
+    return returns_shim(_ski2_imread_collection_wrapper(imread), __name__)
 
 
 imread_collection_wrapper.__module__ = __name__

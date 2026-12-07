@@ -50,7 +50,7 @@ TRANSFORMS = {k: globals()[v.__name__] for k, v in _SKI2_TRANSFORMS.items()}
 
 PiecewiseAffineTransform._affine_class = AffineTransform
 
-estimate_transform = returns_shim(estimate_transform)
+estimate_transform = returns_shim(estimate_transform, __name__)
 
 
 __all__ = [

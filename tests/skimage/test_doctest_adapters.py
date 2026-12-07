@@ -448,9 +448,9 @@ def test_returns_shim():
     make.__module__ = '_skimage2.tests.example'
     ns = {'Impl': Impl, '__name__': 'skimage.tests.example_returns_shim'}
     adapt_doctests(ns)
-    wrapper = returns_shim(make)
+    wrapper = returns_shim(make, 'skimage.tests.example_returns_shim')
     assert type(wrapper()) is ns['Impl']
-    assert wrapper.__module__ == 'skimage.tests.example'
+    assert wrapper.__module__ == 'skimage.tests.example_returns_shim'
     assert wrapper.__doc__ == make.__doc__
     assert wrapper.__wrapped__ is make
 
@@ -534,15 +534,40 @@ def test_adapt_doctests_makes_missing_parent_shim():
     class Child(Base):
         pass
 
+    # Both moved to an implementation module with no mirroring shim module.
     for cls in (Base, Child):
-        cls.__module__ = '_skimage2.tests.example'
+        cls.__module__ = '_skimage2.tests.example_moved'
     # The child's module first: `Base` has no shim class yet.
-    ns_child = {'Child': Child, '__name__': 'skimage.tests.example'}
+    ns_child = {'Child': Child, '__name__': 'skimage.tests.example_child'}
     adapt_doctests(ns_child)
-    ns_base = {'Base': Base, '__name__': 'skimage.tests.example'}
+    ShimChild = ns_child['Child']
+    ShimBase = ShimChild.__bases__[1]
+    assert ShimChild.__bases__ == (Child, ShimBase)
+    assert ShimChild.__module__ == 'skimage.tests.example_child'
+    # The shim module for `Base` claims the shim class made for `Child`.
+    ns_base = {'Base': Base, '__name__': 'skimage.tests.example_base'}
     adapt_doctests(ns_base)
-    assert ns_base['Base'] is not Base
-    assert ns_child['Child'].__bases__ == (Child, ns_base['Base'])
+    assert ns_base['Base'] is ShimBase
+    assert ShimBase.__module__ == 'skimage.tests.example_base'
+
+
+def test_adapt_doctests_claims_only_own_name():
+    @_as_impl
+    class Impl:
+        def method(self):
+            """>>> import _skimage2 as ski2"""
+
+    # An alias does not claim the shim class; nor does a later module.
+    ns_alias = {'Alias': Impl, '__name__': 'skimage.tests.example_alias'}
+    ns_own = {'Impl': Impl, '__name__': 'skimage.tests.example_own'}
+    ns_later = {'Impl': Impl, '__name__': 'skimage.tests.example_later'}
+    for ns in (ns_alias, ns_own, ns_later):
+        adapt_doctests(ns)
+    shim = ns_own['Impl']
+    assert ns_alias['Alias'] is ns_later['Impl'] is shim
+    assert shim.__module__ == 'skimage.tests.example_own'
+    # Copied methods move with the class.
+    assert shim.method.__module__ == 'skimage.tests.example_own'
 
 
 def test_adapt_doctests_does_not_shim_other_bases():
