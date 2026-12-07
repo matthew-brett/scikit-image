@@ -129,10 +129,10 @@ _V1_CLASS_NAMES: dict[str, str] = {}
 # Instead, the shim module that exports the class under its own name claims
 # the shim class (see `_claim`), and so sets its ``__module__``.  Until then,
 # the shim class is unclaimed, with ``__module__`` None.  `_shim_class` makes
-# a shim class whenever one is first needed: for a class in a shim module
-# namespace, for a parent of another shim class, or for an object passed to
-# `as_shim`.  The first shim module that exports the class claims it; later
-# ones get the same shim class.  So a `_skimage2` rename needs only a new
+# a shim class whenever one is first needed, while shim modules are imported:
+# for a class in a shim module namespace, or for a parent of another shim
+# class.  `as_shim` only uses shim classes that exist.  The first shim module
+# that exports the class claims it; later ones get the same shim class.  So a `_skimage2` rename needs only a new
 # import path in the shim module.
 #
 # Once all shim modules are imported, every shim class is claimed; see
@@ -217,15 +217,18 @@ def _is_from_skimage2(obj):
 def as_shim(obj):
     """Return `obj`, or each item of list `obj`, as an instance of its shim class.
 
-    Objects of classes not from ``_skimage2`` pass through unchanged.  Changing
+    Objects of classes without a shim class pass through unchanged, such as
+    ``FailedEstimation``, which v1 and v2 share.  So the caller must import the
+    shim module that owns each shim class it may return.  Changing
     ``__class__`` is safe because shim classes add no instance state; see
     ``test_shim_classes_add_no_instance_state``.  Only use this on objects
     that the caller has just made: it changes `obj` itself.
     """
     if isinstance(obj, list):
         return [as_shim(item) for item in obj]
-    if _is_from_skimage2(type(obj)):
-        obj.__class__ = _shim_class(type(obj))
+    shim_class = _IMPL_TO_SHIM.get(type(obj))
+    if shim_class is not None:
+        obj.__class__ = shim_class
     return obj
 
 

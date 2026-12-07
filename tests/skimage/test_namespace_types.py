@@ -126,6 +126,15 @@ CASES = [
         'AffineTransform',
         lambda ns: ns.transform.AffineTransform(scale=2).inverse,
     ),
+    # FailedEstimation is shared by v1 and v2.
+    (
+        'estimate_transform-failure',
+        'util',
+        'FailedEstimation',
+        lambda ns: ns.transform.estimate_transform(
+            'affine', np.ones((4, 2)), np.ones((4, 2))
+        ),
+    ),
 ]
 for _ttype, _cls in TRANSFORMS.items():
     _name = _cls.__name__

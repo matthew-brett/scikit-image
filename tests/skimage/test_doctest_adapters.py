@@ -421,6 +421,18 @@ def test_as_shim():
     assert as_shim(other) is other
 
 
+def test_as_shim_does_not_make_shim_classes():
+    @_as_impl
+    class NoShim:
+        pass
+
+    # No shim module adapts `NoShim`, so it has no shim class.
+    obj = NoShim()
+    assert as_shim(obj) is obj
+    assert type(obj) is NoShim
+    assert NoShim not in _doctest_adapters._IMPL_TO_SHIM
+
+
 def test_as_shim_allows_doctest_copy_of_init():
     @_as_impl
     class Impl:
