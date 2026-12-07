@@ -24,25 +24,14 @@ from _skimage2.transform._geometric import (  # noqa: F401
 )
 
 
-from skimage._doctest_adapters import adapt_doctests, as_shim, returns_shim
+from skimage._doctest_adapters import adapt_doctests, returns_shim
 
 # Don't wrap the base class: the public transforms subclass the original.
 adapt_doctests(globals(), skip_names=('GeometricTransform', '_GeometricTransform'))
 
-
-# The `_skimage2` `__add__` returns the `_skimage2` ProjectiveTransform when
-# the two transform types differ.
-_ski2_ptf__add__ = ProjectiveTransform.__add__
-
-
-def _ptf__add__(self, other):
-    """Combine this transformation with another."""
-    return as_shim(_ski2_ptf__add__(self, other))
-
-
-# The other projective transforms inherit `__add__` from the shim
-# ProjectiveTransform.
-ProjectiveTransform.__add__ = _ptf__add__
+# The `_skimage2` `__add__` returns the `_skimage2` ProjectiveTransform when the
+# two transform types differ.  The other shim transforms inherit this `__add__`.
+ProjectiveTransform.__add__ = returns_shim(ProjectiveTransform.__add__, __name__)
 
 
 # Refill transforms from our own (shimmed) transform definitions.

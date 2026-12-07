@@ -6,12 +6,8 @@ _skimage2 import data``. `skimage` shims call :func:`adapt_doctests` so
 
 :func:`adapt_doctests` never modifies implementation objects from
 ``_skimage2``.  It returns copies of functions when their doctests need
-rewriting.  For classes, it always returns a subclass with the shim
-``__module__``, so shim modules can safely patch the class without mutating the
-implementation.  We rewrite docstrings on the subclass when they contain
-``_skimage2`` / ``skimage2`` doctest references.  Each subclass also inherits
-from the shim subclasses of its implementation parents, so that the shim
-classes have the same hierarchy as the implementation classes.
+rewriting, and replaces ``_skimage2`` classes with shim classes (see "Shim
+classes" below).
 
 :func:`adapt_doctests` also copies ``__doctest_requires__`` and
 ``__doctest_skip__`` from ``_skimage2`` implementation modules onto the shim
@@ -105,52 +101,70 @@ def _proc_line(line):
     return line
 
 
+# Shim classes
+#
+# Each `_skimage2` class has one shim class: a subclass, shared by all shim
+# modules, with adapted doctests.  Shim modules can patch the shim class
+# without changing the implementation.  The shim class also inherits from the
+# shim classes of the `_skimage2` bases, so the shim classes have the same
+# hierarchy as the implementation classes.
+#
+# The first shim module that exports a class under its own name owns its shim
+# class (see `_claim`).  The shim class cannot take its module from the
+# `_skimage2` class, because the v1 API is frozen, but `_skimage2` modules may
+# change.
+
 # Shim class for each implementation class.
 _IMPL_TO_SHIM: dict[type, type] = {}
-# Shim classes made on demand, that no shim module has claimed yet.
+# Shim classes that no shim module has claimed yet.
 _UNCLAIMED: set[type] = set()
 
 
 def _shim_class(impl_class):
-    """Return the shim class for `impl_class`, making it if necessary.
-
-    The shim class inherits from `impl_class` and from the shim classes of the
-    ``_skimage2`` bases of `impl_class`, so that the shim classes have the same
-    hierarchy as the implementation classes.
-
-    A new shim class is unclaimed, until a shim module claims it with
-    :func:`_claim`.  Until then, its ``__module__`` is a guess: the ``skimage``
-    module that mirrors the module of `impl_class`.
-    """
+    """Return the shim class for `impl_class`, making it if necessary."""
     if impl_class in _IMPL_TO_SHIM:
         return _IMPL_TO_SHIM[impl_class]
-    shim_parents = tuple(
+    shim_parents = [
         _shim_class(base) for base in impl_class.__bases__ if _is_from_skimage2(base)
-    )
-    shim_class = _adapt_class(
-        impl_class,
-        shim_parents,
-        _adapt_doctest_doc(impl_class.__doc__),
-        'skimage' + impl_class.__module__.removeprefix('_skimage2'),
-    )
+    ]
+    shim_class = types.new_class(impl_class.__name__, (impl_class, *shim_parents))
+    shim_class.__qualname__ = impl_class.__qualname__
+    shim_class.__doc__ = _adapt_doctest_doc(impl_class.__doc__)
+    # Until a shim module claims the class, guess its module.
+    shim_class.__module__ = 'skimage' + impl_class.__module__.removeprefix('_skimage2')
+    _add_adapted_methods(shim_class, impl_class)
     _IMPL_TO_SHIM[impl_class] = shim_class
     _UNCLAIMED.add(shim_class)
     return shim_class
 
 
-def _claim(shim_class, mod_name):
-    """Make unclaimed `shim_class`, and its methods, owned by module `mod_name`.
+def _add_adapted_methods(shim_class, impl_class):
+    """Give `shim_class` copies of the methods of `impl_class` with adapted doctests.
 
-    The owner is the shim module that exports the class under its own name,
-    because the v1 API is frozen, but ``_skimage2`` modules may change.
+    Only methods defined in `impl_class` itself need copies.  Of the dunder
+    methods, we only check ``__init__``.
     """
-    if shim_class not in _UNCLAIMED:
-        return
+    for name, member in vars(impl_class).items():
+        if name.startswith('__') and name != '__init__':
+            continue
+        is_wrapped = isinstance(member, (staticmethod, classmethod))
+        func = member.__func__ if is_wrapped else member
+        if not inspect.isroutine(func):
+            continue
+        adapted_doc = _adapt_doctest_doc(func.__doc__)
+        if adapted_doc == func.__doc__:
+            continue
+        func_copy = _copy_callable(func, adapted_doc, shim_class.__module__)
+        setattr(shim_class, name, type(member)(func_copy) if is_wrapped else func_copy)
+
+
+def _claim(shim_class, mod_name):
+    """Make module `mod_name` the owner of unclaimed `shim_class`."""
     _UNCLAIMED.remove(shim_class)
     shim_class.__module__ = mod_name
     for member in vars(shim_class).values():
         func = getattr(member, '__func__', member)  # Unwrap class/static methods.
-        if inspect.isfunction(func):  # Copy with adapted docstring.
+        if inspect.isfunction(func):  # A method copy with adapted doctests.
             func.__module__ = mod_name
 
 
@@ -169,7 +183,8 @@ def as_shim(obj):
 
     Objects of classes not from ``_skimage2`` pass through unchanged.  Changing
     ``__class__`` is safe because shim classes add no instance state; see
-    ``test_shim_classes_add_no_instance_state``.
+    ``test_shim_classes_add_no_instance_state``.  Only use this on objects
+    that the caller has just made: it changes `obj` itself.
     """
     if isinstance(obj, list):
         return [as_shim(item) for item in obj]
@@ -179,7 +194,7 @@ def as_shim(obj):
 
 
 def returns_shim(func, mod_name):
-    """Wrap ``_skimage2`` function `func` so that it returns shim-class objects.
+    """Wrap `func` so that it returns shim-class objects; see :func:`as_shim`.
 
     The wrapper has ``__module__`` `mod_name`, the name of the shim module.
     """
@@ -192,18 +207,13 @@ def returns_shim(func, mod_name):
     return wrapper
 
 
-def _adapt_obj_doctest(obj, shim_module: str, name=None):
+def _adapt_obj_doctest(obj, shim_module: str):
     """Return a shim-local view with adapted doctest examples, as necessary
 
     If a function needs a modified docstring, we return a copy of that
     function, with the modified docstring.
 
-    If `obj` is a class from ``_skimage2``, we return its shim class, a
-    subclass, so any later shim-only patches do not mutate the implementation.
-    Class and method docstrings are rewritten when they contain ``_skimage2``
-    / ``skimage2`` doctest references.  All shim modules share one shim class
-    for each implementation class.  If `name` is the name of the class, the
-    shim module claims the shim class, if no other shim module has.
+    If `obj` is a class from ``_skimage2``, we return its shim class.
 
     If no docstring modifications are necessary for a function, or `obj` is
     neither a function nor a class, we return the original object.  We do not
@@ -226,10 +236,7 @@ def _adapt_obj_doctest(obj, shim_module: str, name=None):
         # package, such as a NumPy scalar type, or a protocol, which only
         # describes other classes.
         return obj
-    shim_class = _shim_class(obj)
-    if name == obj.__name__:
-        _claim(shim_class, shim_module)
-    return shim_class
+    return _shim_class(obj)
 
 
 def adapt_doctests(
@@ -239,12 +246,8 @@ def adapt_doctests(
 ) -> None:
     """Adapt docstrings for callables and classes exported from a shim module
 
-    Implementation classes imported into `ns` are replaced with their shim
-    class.  All shim modules share one shim class for each implementation
-    class, owned by the first shim module that exports it under its own name.
-    That protects the implementation from later patches in the shims, because
-    changes are on the shim class.  Classes not from ``_skimage2`` are not
-    changed.
+    Classes from ``_skimage2`` imported into `ns` are replaced with their
+    shim classes (see "Shim classes" above).  Other classes are not changed.
 
     ns : Mapping
         Namespace of shim module.  Usually generated by passing result of
@@ -272,7 +275,10 @@ def adapt_doctests(
         impl_module = inspect.getmodule(obj)
         if impl_module is not None:
             impl_modules.add(impl_module)
-        ns[name] = _adapt_obj_doctest(obj, shim_module=shim_module, name=name)
+        adapted = _adapt_obj_doctest(obj, shim_module=shim_module)
+        if adapted in _UNCLAIMED and name == adapted.__name__:
+            _claim(adapted, shim_module)
+        ns[name] = adapted
 
     # Apply doctest-plus markers from original implementions.
     if impl_modules:
@@ -325,63 +331,3 @@ def _copy_callable(obj, adapted_doc, module_name):
     new_func.__doc__ = adapted_doc
     new_func.__module__ = module_name
     return new_func
-
-
-def _adapt_class(impl_class, shim_parents, class_doc, mod_name):
-    """Return a shim subclass of `impl_class` with adapted docstrings
-
-    Always returns a new subclass of `impl_class` with ``__module__`` set to
-    `mod_name`.  This insulates the underlying implementation from any patches
-    we do in the shim module.
-
-    Only directly-defined members of `impl_class` (not inherited ones) are
-    inspected.  When a method's ``__doc__`` contains ``_skimage2`` /
-    ``skimage2`` references that the doctest adapters would rewrite, a copy
-    with the adapted docstring is set on the subclass.  The original class and
-    its methods are never mutated.
-
-    Parameters
-    ----------
-    impl_class : type
-    shim_parents : sequence of type
-        Shim classes of the bases of `impl_class`.
-    class_doc : str or None
-        Desired docstring for output class.
-    mod_name : str
-        Module name for the new class.
-
-    Returns
-    -------
-    out : type
-        Subclass of `impl_class` with adapted docstrings where needed, and
-        ``out.__module__`` equal to `mod_name`.
-    """
-    out = types.new_class(impl_class.__name__, (impl_class, *shim_parents))
-    out.__doc__ = class_doc
-    out.__module__ = mod_name
-    out.__qualname__ = impl_class.__qualname__
-    for name, member in vars(impl_class).items():
-        if name.startswith('__') and name != '__init__':
-            continue
-
-        if isinstance(member, (staticmethod, classmethod)):
-            unwrapped = member.__func__
-        elif inspect.isroutine(member):
-            unwrapped = member
-        else:  # Not a (class-, static-, ordinary-) method.
-            continue
-
-        original_doc = getattr(unwrapped, '__doc__', None)
-        if not original_doc:
-            continue
-
-        adapted_doc = _adapt_doctest_doc(original_doc)
-        if adapted_doc == original_doc:
-            continue
-
-        new_func = _copy_callable(unwrapped, adapted_doc, mod_name)
-        if isinstance(member, (staticmethod, classmethod)):
-            new_func = type(member)(new_func)
-        setattr(out, name, new_func)
-
-    return out

@@ -199,7 +199,8 @@ def test_v1_classes_are_v1():
             continue  # cls already v1
         # Exceptions stay shared, so that v1 code can catch them from v2 code.
         # Protocols stay shared; they only describe other classes.
-        if not (issubclass(cls, BaseException) or getattr(cls, '_is_protocol', False)):
+        shared = issubclass(cls, BaseException) or getattr(cls, '_is_protocol', False)
+        if not shared:
             v2.append(name)
     assert v2 == []
 
@@ -257,21 +258,21 @@ def test_v1_class_hierarchy_frozen():
 
 
 def test_v1_shim_classes_findable():
-    # Every shim class is at its module and name, for pickle and doctests.
+    # Each shim class is at its module and name, for pickle and doctests.
+    # Only private base classes may have no shim module to export them.
     _v1_classes()  # Import all v1 shim modules.
     lost = []
     for shim_class in list(_IMPL_TO_SHIM.values()):
+        name = shim_class.__qualname__
         if shim_class.__module__.startswith('skimage.tests'):
             continue  # Made by tests of the shim machinery.
         if shim_class in _UNCLAIMED:
-            # Only private base classes need no shim module to export them.
-            if shim_class.__qualname__.startswith('_'):
-                continue
-            lost.append(f'unclaimed {shim_class.__qualname__}')
+            if not name.startswith('_'):
+                lost.append(f'unclaimed {name}')
             continue
         module = importlib.import_module(shim_class.__module__)
-        if getattr(module, shim_class.__qualname__, None) is not shim_class:
-            lost.append(f'{shim_class.__module__}.{shim_class.__qualname__}')
+        if getattr(module, name, None) is not shim_class:
+            lost.append(f'{module.__name__}.{name}')
     assert lost == []
 
 
