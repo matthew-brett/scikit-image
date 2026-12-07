@@ -10,6 +10,8 @@ __all__ = [
     'ORB',
 ]
 
+# Importing `util` claims the shim classes of the base classes.
+from . import util  # noqa: F401
 from skimage._doctest_adapters import adapt_doctests
 
 adapt_doctests(globals())

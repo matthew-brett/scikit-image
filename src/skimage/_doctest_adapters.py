@@ -138,6 +138,12 @@ _V1_CLASS_NAMES: dict[str, str] = {}
 # Once all shim modules are imported, every shim class is claimed; see
 # `test_v1_shim_classes_findable`.  For that, a shim module must import even
 # private base classes, such as ``_BaseModel``, that it does not use.
+#
+# Subpackages load lazily, so user code can import one shim module without
+# the others.  So that a parent shim class is claimed before user code can see
+# it, as in ``ORB.__mro__``, a shim module imports the shim modules that own
+# the base classes of its classes, as ``feature/orb.py`` imports ``util``; see
+# `test_v1_shim_modules_import_parent_owners`.
 
 # Shim class for each implementation class.
 _IMPL_TO_SHIM: dict[type, type] = {}

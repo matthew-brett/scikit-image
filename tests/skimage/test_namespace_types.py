@@ -3,6 +3,7 @@
 import importlib
 import inspect
 import os
+import sys
 
 import numpy as np
 import pytest
@@ -291,6 +292,26 @@ def test_v1_shim_classes_findable():
         if getattr(module, name, None) is not shim_class:
             lost.append(f'{module.__name__}.{name}')
     assert lost == []
+
+
+def test_v1_shim_modules_import_parent_owners():
+    # Importing one shim module must claim the shim classes of its parents.
+    # So the module of each shim class imports a module that exports each
+    # shim parent, unless it exports the parent itself.
+    _v1_classes()  # Import all v1 shim modules.
+    shim_classes = set(_IMPL_TO_SHIM.values())
+    missing = []
+    for impl_class, shim_class in list(_IMPL_TO_SHIM.items()):
+        if impl_class.__module__.startswith('_skimage2.tests'):
+            continue  # Made by tests of the shim machinery.
+        module = sys.modules[shim_class.__module__]
+        imported = [module] + [v for v in vars(module).values() if inspect.ismodule(v)]
+        for parent in shim_class.__bases__:
+            if parent not in shim_classes:
+                continue  # The implementation class, or a non-shim base.
+            if not any(getattr(m, parent.__name__, None) is parent for m in imported):
+                missing.append(f'{module.__name__} -> {parent.__qualname__}')
+    assert missing == []
 
 
 def test_shim_classes_add_no_instance_state():
