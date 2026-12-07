@@ -1,4 +1,5 @@
 import sys
+import textwrap
 import types
 import typing
 
@@ -646,6 +647,8 @@ def test_adapt_doctests_renames_class(monkeypatch):
 
         >>> obj = ski2.tests.NewName()
         >>> NewNameOther = 1
+        >>> isinstance(obj, NewName)
+        >>> obj = arr.NewName
         """
 
         def method(self):
@@ -661,12 +664,17 @@ def test_adapt_doctests_renames_class(monkeypatch):
     assert shim.__name__ == shim.__qualname__ == 'OldName'
     # The v1 name claims the shim class.
     assert shim.__module__ == 'skimage.tests.example_renamed'
-    # Doctests use the v1 name; prose and longer names stay.
-    assert shim.__doc__ == (
-        """Renamed class; NewName in prose stays.
+    # Doctests use the v1 name where it is called or its attributes are taken;
+    # prose, longer names and other mentions stay.  Python 3.13 strips the
+    # indentation from docstrings, so compare the dedented text.
+    assert shim.__doc__ == textwrap.dedent(
+        """\
+        Renamed class; NewName in prose stays.
 
         >>> obj = ski.tests.OldName()
         >>> NewNameOther = 1
+        >>> isinstance(obj, NewName)
+        >>> obj = arr.NewName
         """
     )
     assert shim.method.__doc__ == '>>> ski.tests.OldName().method()'
