@@ -192,6 +192,11 @@ def _impl_class(cls):
     return next((c for c in cls.__mro__ if c.__module__.startswith('_skimage2')), cls)
 
 
+# Other v1 classes that stay shared with v2.  `_skimage2` code returns
+# FailedEstimation from `from_estimate`.
+SHARED_CLASSES = {'util.FailedEstimation'}
+
+
 def test_v1_classes_are_v1():
     v2 = []  # Classes in v1 that are actually v2.
     for name, cls in _v1_classes().items():
@@ -199,7 +204,11 @@ def test_v1_classes_are_v1():
             continue  # cls already v1
         # Exceptions stay shared, so that v1 code can catch them from v2 code.
         # Protocols stay shared; they only describe other classes.
-        shared = issubclass(cls, BaseException) or getattr(cls, '_is_protocol', False)
+        shared = (
+            issubclass(cls, BaseException)
+            or getattr(cls, '_is_protocol', False)
+            or name in SHARED_CLASSES
+        )
         if not shared:
             v2.append(name)
     assert v2 == []
@@ -232,6 +241,14 @@ V1_SUBCLASSES = {
     ('transform.EuclideanTransform', 'transform.ProjectiveTransform'),
     ('transform.SimilarityTransform', 'transform.EuclideanTransform'),
     ('transform.SimilarityTransform', 'transform.ProjectiveTransform'),
+    ('transform.AffineTransform', 'transform.GeometricTransform'),
+    ('transform.EssentialMatrixTransform', 'transform.GeometricTransform'),
+    ('transform.EuclideanTransform', 'transform.GeometricTransform'),
+    ('transform.FundamentalMatrixTransform', 'transform.GeometricTransform'),
+    ('transform.PiecewiseAffineTransform', 'transform.GeometricTransform'),
+    ('transform.PolynomialTransform', 'transform.GeometricTransform'),
+    ('transform.ProjectiveTransform', 'transform.GeometricTransform'),
+    ('transform.SimilarityTransform', 'transform.GeometricTransform'),
     # Structural: classes with the methods of the runtime-checkable protocol.
     ('measure.CircleModel', 'measure.RansacModelProtocol'),
     ('measure.EllipseModel', 'measure.RansacModelProtocol'),
@@ -240,6 +257,7 @@ V1_SUBCLASSES = {
     ('transform.EssentialMatrixTransform', 'measure.RansacModelProtocol'),
     ('transform.EuclideanTransform', 'measure.RansacModelProtocol'),
     ('transform.FundamentalMatrixTransform', 'measure.RansacModelProtocol'),
+    ('transform.GeometricTransform', 'measure.RansacModelProtocol'),
     ('transform.PiecewiseAffineTransform', 'measure.RansacModelProtocol'),
     ('transform.PolynomialTransform', 'measure.RansacModelProtocol'),
     ('transform.ProjectiveTransform', 'measure.RansacModelProtocol'),

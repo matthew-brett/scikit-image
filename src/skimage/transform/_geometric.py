@@ -26,8 +26,7 @@ from _skimage2.transform._geometric import (  # noqa: F401
 
 from skimage._doctest_adapters import adapt_doctests, returns_shim
 
-# Don't wrap the base class: the public transforms subclass the original.
-adapt_doctests(globals(), skip_names=('GeometricTransform', '_GeometricTransform'))
+adapt_doctests(globals())
 
 # The `_skimage2` `__add__` returns the `_skimage2` ProjectiveTransform when the
 # two transform types differ.  The other shim transforms inherit this `__add__`.
