@@ -13,7 +13,7 @@ from _skimage2.transform._geometric import (
     matrix_transform as matrix_transform,
 )  # noqa: F401
 
-# `_HMatrixTransform` is unused, but importing it claims its shim class.
+# `_HMatrixTransform` is unused, but importing it makes its shim class here.
 from _skimage2.transform._geometric import (  # noqa: F401
     _GeometricTransform,
     _HMatrixTransform,

@@ -11,7 +11,7 @@ import pytest
 import _skimage2
 import skimage
 from _skimage2.transform._geometric import TRANSFORMS
-from skimage._doctest_adapters import _SHIM_FOR_IMPL, _UNCLAIMED_SHIM_CLASSES
+from skimage._doctest_adapters import _SHIM_FOR_IMPL
 
 
 SRC = np.array(
@@ -286,17 +286,13 @@ def test_v1_class_hierarchy_frozen():
 
 
 def test_v1_shim_classes_findable():
-    # Each shim class is claimed, and at its module and name, for pickle and
-    # doctests.
+    # Each shim class is at its module and name, for pickle and doctests.
     _v1_classes()  # Import all v1 shim modules.
     lost = []
     for impl_class, shim_class in list(_SHIM_FOR_IMPL.items()):
         if impl_class.__module__.startswith('_skimage2.tests'):
             continue  # Made by tests of the shim machinery.
         name = shim_class.__qualname__
-        if shim_class in _UNCLAIMED_SHIM_CLASSES:
-            lost.append(f'unclaimed {name}')
-            continue
         module = importlib.import_module(shim_class.__module__)
         if getattr(module, name, None) is not shim_class:
             lost.append(f'{module.__name__}.{name}')
@@ -304,9 +300,10 @@ def test_v1_shim_classes_findable():
 
 
 def test_v1_shim_modules_import_parent_owners():
-    # Importing one shim module must claim the shim classes of its parents.
-    # So the module of each shim class imports a module that exports each
-    # shim parent, unless it exports the parent itself.
+    # Importing one shim module must make the shim classes of its parents;
+    # `adapt_doctests` raises otherwise.  So the module of each shim class
+    # imports a module that exports each shim parent, unless it exports the
+    # parent itself.
     _v1_classes()  # Import all v1 shim modules.
     shim_classes = set(_SHIM_FOR_IMPL.values())
     missing = []

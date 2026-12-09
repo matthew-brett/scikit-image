@@ -97,12 +97,11 @@ def _adapt_doctest_doc(doc: str | None) -> str | None:
     return '\n'.join(out)
 
 
-# Dictionary to make it possible to rename skimage2 (v2) classes with different
-# v1 names.  Keys are the v2 class names, values are the equivalent v1 class
-# names.  Specifying here has two effects: a) Doctests from skimage2 using the
-# skimage2 (v2) class names can be modified to use the v1 class names, and b)
-# the shim class (here in v1) gets the v1 name, not the v2 name (see
-# _shim_class below).
+# Dictionary to allow renames of skimage2 (v2) classes with different v1 names.
+# Keys are the v2 class names, values are the equivalent v1 class names.
+# Specifying here has two effects: a) Doctests from skimage2 using the skimage2
+# (v2) class names can be modified to use the v1 class names, and b) the shim
+# class (here in v1) gets the v1 name, not the v2 name (see _shim_class below).
 _V2_TO_V1_CLASS_NAMES: dict[str, str] = {}
 
 
@@ -130,52 +129,57 @@ def _proc_line(line):
 # class, because, although the v1 API is frozen, `_skimage2` modules may be
 # renamed, split or merged.
 #
-# Instead, the shim module that exports the class under its v1 name *claims*
-# the shim class (see `_claim`), and sets its ``__module__``.  Until then, the
-# shim class is *unclaimed*, having ``__module__`` set to ``None``.  The first
-# shim module that exports the class under its v1 name claims it; later ones
-# get the same shim class.  A renamed `_skimage2` class needs an entry
+# Instead, the shim module that exports the class under its v1 name *owns* it:
+# it builds the shim class, with its own name as ``__module__``.  Other shim
+# modules get the same shim class.  A renamed `_skimage2` class needs an entry
 # ``'Bar': 'Foo'`` in `_V2_TO_V1_CLASS_NAMES`, and a v1 import alias in the
 # shim module, as in ``from _skimage2.somemodule import Bar as Foo``.
 #
-# Once all shim modules are imported, every shim class is claimed; see
-# `test_v1_shim_classes_findable`.  In order to make sure that is the case, a
-# shim module must import even private base classes, such as ``_BaseModel``,
-# that it does not use.
-#
-# Subpackages load lazily, so user code can import one shim module without
-# the others.  So that a parent shim class is claimed before user code can see
-# it, a shim module must import the shim modules that own the base classes of
-# its classes.
+# A shim class can only be built by its owner.  Before calling
+# `adapt_doctests`, a shim module must therefore import the shim modules that
+# own the *base classes* of its classes.  A private base class that no shim
+# module exports, such as ``_BaseModel``, needs an owner too: some shim module
+# must import it, even if unused.  Otherwise `adapt_doctests` raises a
+# TypeError.  Subpackages load lazily, so user code can import one shim module
+# without the others; the imports make sure that every parent shim class exists
+# before user code can see the child.
 
 # Shim class for each implementation class.
 _SHIM_FOR_IMPL: dict[type, type] = {}
-# Shim classes that no shim module has claimed yet. Unclaimed classes have
-# ``__module__ is None``.
-_UNCLAIMED_SHIM_CLASSES: set[type] = set()
 # `_skimage2` classes that v1 shares with v2, so they have no shim classes.
 # `as_shim` passes their instances through.
 _SHARED_CLASSES = frozenset({FailedEstimation})
 
 
-def _shim_class(impl_class):
-    """Return the shim class for `impl_class`, making it if necessary."""
+def _shim_class(impl_class, ns=None):
+    """Return the shim class for `impl_class`, making it if `ns` owns it.
+
+    `ns` is the namespace of the shim module being adapted.  It owns
+    `impl_class` if it exports it under its v1 name.  Raise TypeError if
+    `impl_class` has no shim class yet, and `ns` does not own it.
+    """
     if impl_class in _SHIM_FOR_IMPL:
         return _SHIM_FOR_IMPL[impl_class]
-    # As we are newly minting the shim class, it starts life as unclaimed.
-    shim_parents = [  # Find or make shims for parent classes.
-        _shim_class(base) for base in impl_class.__bases__ if _is_from_skimage2(base)
+    v2_name = impl_class.__name__
+    v1_name = _V2_TO_V1_CLASS_NAMES.get(v2_name, v2_name)
+    if ns is None or ns.get(v1_name) is not impl_class:
+        where = f'in {ns["__name__"]} ' if ns else ''
+        raise TypeError(
+            f'No shim class for {impl_class.__qualname__}; {where}import the '
+            f'shim module that exports {v1_name} before calling adapt_doctests'
+        )
+    shim_parents = [
+        _shim_class(base, ns)  # Raises unless made, or owned by this module.
+        for base in impl_class.__bases__
+        if _is_from_skimage2(base)
     ]
-    # Allow for possibility of class being renamed in v2.
-    v1_name = _V2_TO_V1_CLASS_NAMES.get(impl_class.__name__, impl_class.__name__)
     shim_class = types.new_class(v1_name, (impl_class, *shim_parents))
     shim_class.__qualname__ = v1_name
     shim_class.__doc__ = _adapt_doctest_doc(impl_class.__doc__)
-    shim_class.__module__ = None  # Until a shim module claims the class.
+    shim_class.__module__ = ns['__name__']
     # Adapt doctests as necessary for methods defined in this class.
     _add_adapted_methods(shim_class, impl_class)
     _SHIM_FOR_IMPL[impl_class] = shim_class
-    _UNCLAIMED_SHIM_CLASSES.add(shim_class)
     return shim_class
 
 
@@ -203,19 +207,6 @@ def _add_adapted_methods(shim_class, impl_class):
         setattr(shim_class, name, type(member)(func_copy) if is_wrapped else func_copy)
 
 
-def _claim(shim_class, mod_name):
-    """Make module `mod_name` the owner of unclaimed `shim_class`.
-
-    Any methods that we copied also get `mod_name`.
-    """
-    _UNCLAIMED_SHIM_CLASSES.remove(shim_class)
-    shim_class.__module__ = mod_name
-    for member in vars(shim_class).values():
-        func = getattr(member, '__func__', member)  # Unwrap class/static methods.
-        if inspect.isfunction(func):  # A method copy with adapted doctests.
-            func.__module__ = mod_name
-
-
 def _is_from_shim(obj, shim_module: str):
     """True if `obj` is owned by `shim_module`."""
     return getattr(obj, '__module__', None) == shim_module
@@ -223,8 +214,7 @@ def _is_from_shim(obj, shim_module: str):
 
 def _is_from_skimage2(obj):
     """True if `obj` is owned by a module in `_skimage2`."""
-    # Unclaimed shim classes have ``__module__`` None.
-    return (obj.__module__ or '').split('.')[0] == '_skimage2'
+    return obj.__module__.split('.')[0] == '_skimage2'
 
 
 def as_shim(obj):
@@ -234,8 +224,9 @@ def as_shim(obj):
 
     Objects of classes from outside `_skimage2`, and of `_SHARED_CLASSES`, pass
     through unchanged.  `as_shim` makes no shim classes, so the caller must
-    import the shim module that owns (claims) each shim class it may return.
-    If an object of a `_skimage2` class has no shim class, or an unclaimed one,
+    make sure, before the call, that the process has imported the shim module
+    that owns each shim class it may return, normally by importing it in the
+    calling module.  If an object of a `_skimage2` class has no shim class,
     raise a ``ValueError``.  To fix it, import the owning shim module in the
     calling module; if no shim module exports the class, export it from one,
     or, if v1 should share the class with v2, add it to `_SHARED_CLASSES`.
@@ -251,11 +242,11 @@ def as_shim(obj):
     impl_class = type(obj)
     if not _is_from_skimage2(impl_class) or impl_class in _SHARED_CLASSES:
         return obj
-    fix = '; import the shim module that exports it'
     if (shim_class := _SHIM_FOR_IMPL.get(impl_class)) is None:
-        raise ValueError(f'{impl_class.__qualname__} has no shim class' + fix)
-    if shim_class in _UNCLAIMED_SHIM_CLASSES:
-        raise ValueError(f'Shim class {shim_class.__qualname__} is unclaimed' + fix)
+        raise ValueError(
+            f'{impl_class.__qualname__} has no shim class; '
+            'import the shim module that exports it'
+        )
     obj.__class__ = shim_class
     return obj
 
@@ -274,7 +265,7 @@ def returns_shim(func, mod_name):
     return wrapper
 
 
-def _adapt_obj_doctest(obj, shim_module: str):
+def _adapt_obj_doctest(obj, shim_module: str, ns=None):
     """Return a shim-local view with adapted doctest examples, as necessary
 
     If a function needs a modified docstring, we return a copy of that
@@ -303,7 +294,7 @@ def _adapt_obj_doctest(obj, shim_module: str):
         # package, such as a NumPy scalar type, or a protocol, which only
         # describes other classes.
         return obj
-    return _shim_class(obj)
+    return _shim_class(obj, ns)
 
 
 def adapt_doctests(
@@ -342,13 +333,9 @@ def adapt_doctests(
         impl_module = inspect.getmodule(obj)
         if impl_module is not None:
             impl_modules.add(impl_module)
-        adapted = _adapt_obj_doctest(obj, shim_module=shim_module)
-        # The first shim module exporting a shim class under its v1 name
-        # claims it; see "Shim classes" above.  The class got its v1 name when
-        # we built it in `_shim_class`, from `_V2_TO_V1_CLASS_NAMES`.
-        if adapted in _UNCLAIMED_SHIM_CLASSES and name == adapted.__name__:
-            _claim(adapted, shim_module)
-        ns[name] = adapted
+        # The shim module that exports a class under its v1 name owns it; see
+        # "Shim classes" above.
+        ns[name] = _adapt_obj_doctest(obj, shim_module=shim_module, ns=ns)
 
     # Apply doctest-plus markers from original implementions.
     if impl_modules:
