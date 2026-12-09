@@ -5,6 +5,7 @@ import typing
 
 import numpy as np
 
+from _skimage2._shared.utils import FailedEstimation
 from skimage import _doctest_adapters
 from skimage._doctest_adapters import (
     _adapt_doctest_doc,
@@ -429,9 +430,33 @@ def test_as_shim_does_not_make_shim_classes():
 
     # No shim module adapts `NoShim`, so it has no shim class.
     obj = NoShim()
-    assert as_shim(obj) is obj
+    with pytest.raises(ValueError, match='NoShim has no shim class'):
+        as_shim(obj)
     assert type(obj) is NoShim
     assert NoShim not in _doctest_adapters._SHIM_FOR_IMPL
+
+
+def test_as_shim_refuses_unclaimed_shim_class():
+    @_as_impl
+    class Parent:
+        pass
+
+    @_as_impl
+    class Child(Parent):
+        pass
+
+    # Adapting `Child` makes the shim class of `Parent`, but does not claim it.
+    adapt_doctests({'Child': Child, '__name__': 'skimage.tests.example_unclaimed'})
+    obj = Parent()
+    with pytest.raises(ValueError, match='Parent is unclaimed'):
+        as_shim(obj)
+    assert type(obj) is Parent
+
+
+def test_as_shim_passes_shared_classes():
+    obj = FailedEstimation('Example failure')
+    assert as_shim(obj) is obj
+    assert type(obj) is FailedEstimation
 
 
 def test_as_shim_allows_doctest_copy_of_init():
@@ -632,14 +657,9 @@ def test_adapt_doctests_leaves_protocols_unchanged():
     assert ns['Proto'] is Proto
 
 
-def test_v1_class_names_empty():
-    # Fill `_V1_CLASS_NAMES` only when `_skimage2` renames a v1 class.
-    assert _doctest_adapters._V1_CLASS_NAMES == {}
-
-
 @skip_if_pyopt2
 def test_adapt_doctests_renames_class(monkeypatch):
-    monkeypatch.setitem(_doctest_adapters._V1_CLASS_NAMES, 'NewName', 'OldName')
+    monkeypatch.setitem(_doctest_adapters._V2_TO_V1_CLASS_NAMES, 'NewName', 'OldName')
 
     @_as_impl
     class NewName:
@@ -687,7 +707,7 @@ def test_adapt_doctests_renames_class(monkeypatch):
 
 
 def test_adapt_doctests_rename_does_not_claim_by_new_name(monkeypatch):
-    monkeypatch.setitem(_doctest_adapters._V1_CLASS_NAMES, 'NewName', 'OldName')
+    monkeypatch.setitem(_doctest_adapters._V2_TO_V1_CLASS_NAMES, 'NewName', 'OldName')
 
     @_as_impl
     class NewName:

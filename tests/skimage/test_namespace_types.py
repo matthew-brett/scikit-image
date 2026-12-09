@@ -11,7 +11,7 @@ import pytest
 import _skimage2
 import skimage
 from _skimage2.transform._geometric import TRANSFORMS
-from skimage._doctest_adapters import _SHIM_FOR_IMPL, _UNCLAIMED
+from skimage._doctest_adapters import _SHIM_FOR_IMPL, _UNCLAIMED_SHIM_CLASSES
 
 
 SRC = np.array(
@@ -294,7 +294,7 @@ def test_v1_shim_classes_findable():
         if impl_class.__module__.startswith('_skimage2.tests'):
             continue  # Made by tests of the shim machinery.
         name = shim_class.__qualname__
-        if shim_class in _UNCLAIMED:
+        if shim_class in _UNCLAIMED_SHIM_CLASSES:
             lost.append(f'unclaimed {name}')
             continue
         module = importlib.import_module(shim_class.__module__)
