@@ -123,17 +123,20 @@ def _proc_line(line):
 #
 # Each shim class needs a ``__module__`` where it can be found under its own
 # name, for pickle, ``repr`` and doctest collection.  That must be a v1
-# (``skimage``) module.  We cannot certainly derive it from the module of the
-# `_skimage2` class, because the skimage2 refactor is allowed to change class
-# names.
+# (``skimage``) module.  We cannot derive it from the module of the `_skimage2`
+# class, because the v1 API is frozen, but `_skimage2` modules may be renamed,
+# split or merged.
 #
-# Instead, the shim module that exports the class under its own name *claims*
-# the shim class (see `_claim`), the claim process sets its ``__module__``
-# (until that point, ``__module__`` is None). The first shim module that
-# exports the class claims it; later ones get the same shim class.  A
-# `_skimage2` rename - e.g Foo (v1) -> Bar (v2), needs only in import in the
-# shim module to specify the v1 name - in this example - from
-# ``skimage2.somemodule import Bar as Foo``
+# Instead, the shim module that exports the class under its own name claims
+# the shim class (see `_claim`), and sets its ``__module__``.  Until then, the
+# shim class is unclaimed, with ``__module__`` None.  The first shim module that
+# exports the class claims it; later ones get the same shim class.  A renamed
+# `_skimage2` class needs only a v1 import alias in the shim module, as in
+# ``from _skimage2.somemodule import Bar as Foo``.
+#
+# Once all shim modules are imported, every shim class is claimed; see
+# `test_v1_shim_classes_findable`.  For that, a shim module must import even
+# private base classes, such as ``_BaseModel``, that it does not use.
 #
 # Subpackages load lazily, so user code can import one shim module without
 # the others.  So that a parent shim class is claimed before user code can see

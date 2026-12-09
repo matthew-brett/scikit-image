@@ -11,7 +11,7 @@ import pytest
 import _skimage2
 import skimage
 from _skimage2.transform._geometric import TRANSFORMS
-from skimage._doctest_adapters import _IMPL_TO_SHIM, _UNCLAIMED
+from skimage._doctest_adapters import _SHIM_FOR_IMPL, _UNCLAIMED
 
 
 SRC = np.array(
@@ -290,7 +290,7 @@ def test_v1_shim_classes_findable():
     # doctests.
     _v1_classes()  # Import all v1 shim modules.
     lost = []
-    for impl_class, shim_class in list(_IMPL_TO_SHIM.items()):
+    for impl_class, shim_class in list(_SHIM_FOR_IMPL.items()):
         if impl_class.__module__.startswith('_skimage2.tests'):
             continue  # Made by tests of the shim machinery.
         name = shim_class.__qualname__
@@ -308,9 +308,9 @@ def test_v1_shim_modules_import_parent_owners():
     # So the module of each shim class imports a module that exports each
     # shim parent, unless it exports the parent itself.
     _v1_classes()  # Import all v1 shim modules.
-    shim_classes = set(_IMPL_TO_SHIM.values())
+    shim_classes = set(_SHIM_FOR_IMPL.values())
     missing = []
-    for impl_class, shim_class in list(_IMPL_TO_SHIM.items()):
+    for impl_class, shim_class in list(_SHIM_FOR_IMPL.items()):
         if impl_class.__module__.startswith('_skimage2.tests'):
             continue  # Made by tests of the shim machinery.
         module = sys.modules[shim_class.__module__]
@@ -328,7 +328,7 @@ def test_shim_classes_add_no_instance_state():
     # their implementation classes do.  Doctest copies of `__init__` share the
     # code of the original.
     _v1_classes()  # Import all v1 shim modules.
-    for impl_class, shim_class in list(_IMPL_TO_SHIM.items()):
+    for impl_class, shim_class in list(_SHIM_FOR_IMPL.items()):
         for name in ('__init__', '__new__'):
             impl_code = getattr(getattr(impl_class, name), '__code__', None)
             assert getattr(getattr(shim_class, name), '__code__', None) is impl_code

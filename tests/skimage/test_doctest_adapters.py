@@ -1,5 +1,5 @@
+import inspect
 import sys
-import textwrap
 import types
 import typing
 
@@ -431,7 +431,7 @@ def test_as_shim_does_not_make_shim_classes():
     obj = NoShim()
     assert as_shim(obj) is obj
     assert type(obj) is NoShim
-    assert NoShim not in _doctest_adapters._IMPL_TO_SHIM
+    assert NoShim not in _doctest_adapters._SHIM_FOR_IMPL
 
 
 def test_as_shim_allows_doctest_copy_of_init():
@@ -665,9 +665,9 @@ def test_adapt_doctests_renames_class(monkeypatch):
     # The v1 name claims the shim class.
     assert shim.__module__ == 'skimage.tests.example_renamed'
     # Doctests use the v1 name where it is called or its attributes are taken;
-    # prose, longer names and other mentions stay.  Python 3.13 strips the
-    # indentation from docstrings, so compare the dedented text.
-    assert shim.__doc__ == textwrap.dedent(
+    # prose, longer names and other mentions stay.  cleandoc normalises docstring
+    # indentation across Python versions.
+    assert inspect.cleandoc(shim.__doc__) == inspect.cleandoc(
         """\
         Renamed class; NewName in prose stays.
 
