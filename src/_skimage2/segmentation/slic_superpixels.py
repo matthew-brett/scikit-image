@@ -4,6 +4,8 @@ from warnings import warn
 
 import numpy as np
 from numpy import random
+from packaging import version
+import scipy
 from scipy.cluster.vq import kmeans2
 from scipy.spatial.distance import pdist, squareform
 
@@ -12,6 +14,12 @@ from ..filters._gaussian import gaussian
 from ..color import rgb2lab
 from ..util import img_as_float, regular_grid
 from ._slic import _enforce_label_connectivity_cython, _slic_cython
+
+# `kmeans2`'s random generator argument named `rng` from SciPy 1.15,
+# `seed` before. Remove when we can depend on SciPy 1.15 as minimum.
+_KMEANS2_RNG_ARG = (
+    'rng' if version.parse(scipy.__version__) >= version.parse('1.15') else 'seed'
+)
 
 
 def _get_mask_centroids(mask, n_centroids, multichannel):
@@ -57,7 +65,13 @@ def _get_mask_centroids(mask, n_centroids, multichannel):
         idx_dense = np.sort(rng.choice(idx_full, n_dense, replace=False))
     else:
         idx_dense = Ellipsis
-    centroids, _ = kmeans2(coord[idx_dense], coord[idx], iter=5)
+    # `kmeans2` does not use its RNG, because we pass the initial centroids,
+    # and kmeans does not need random centroid seeding. But with no generator
+    # passed, SciPy >= 2.0 warns if `np.random.seed` was called anywhere in the
+    # process.
+    centroids, _ = kmeans2(
+        coord[idx_dense], coord[idx], iter=5, **{_KMEANS2_RNG_ARG: 0}
+    )
 
     # Compute the minimum distance of each centroid to the others
     dist = squareform(pdist(centroids))

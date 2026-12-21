@@ -634,3 +634,19 @@ def test_raises_ValueError_if_input_has_inf(inf):
 
     mask = np.isfinite(img)
     slic(img, mask=mask, channel_axis=None)
+
+
+def test_mask_global_seed_no_warning():
+    # With a mask, `slic` calls `scipy.cluster.vq.kmeans2`. From SciPy 2.0,
+    # `kmeans2` warns if `np.random.seed` was called and no generator was
+    # passed. Warnings are errors in the tests, so this fails if it warns.
+    state = np.random.get_state()
+    np.random.seed(0)
+    try:
+        msk = np.zeros((20, 21))
+        msk[2:-2, 2:-2] = 1
+        img = np.zeros((20, 21))
+        img[10:, 10:] = 1
+        slic(img, mask=msk, channel_axis=None)
+    finally:
+        np.random.set_state(state)
