@@ -873,16 +873,16 @@ class EllipseModel(_BaseModel):
                 warn_only=warn_only,
             )
 
-        # to prevent integer overflow, cast data to float, if it isn't already
-        float_type = np.promote_types(data.dtype, np.float32)
-        data = data.astype(float_type, copy=False)
+        # Use float64 to prevent integer overflow, and because float32 is not precise
+        # enough when the points are on a short arc.
+        data = data.astype(np.float64, copy=False)
 
         # normalize value range to avoid misfitting due to numeric errors if
         # the relative distances are small compared to absolute distances
         origin = data.mean(axis=0)
         data = data - origin
         scale = data.std()
-        if scale < np.finfo(float_type).tiny:
+        if scale < np.finfo(np.float64).tiny:
             return _warn_or_msg(
                 "Standard deviation of data is too small to estimate "
                 "ellipse with meaningful precision.",
@@ -893,24 +893,26 @@ class EllipseModel(_BaseModel):
         x = data[:, 0]
         y = data[:, 1]
 
-        # Quadratic part of design matrix [eqn. 15] from [1]
-        D1 = np.vstack([x**2, x * y, y**2]).T
-        # Linear part of design matrix [eqn. 16] from [1]
-        D2 = np.vstack([x, y, np.ones_like(x)]).T
+        # Design matrix: linear part [eqn. 16], then quadratic part [eqn. 15] from [1].
+        D = np.stack([x, y, np.ones_like(x), x**2, x * y, y**2], axis=1)
 
-        # forming scatter matrix [eqn. 17] from [1]
-        S1 = D1.T @ D1
-        S2 = D1.T @ D2
-        S3 = D2.T @ D2
+        # [1] forms scatter matrices from D [eqn. 17], and uses them to remove the
+        # linear part.  This loses accuracy when the points are on a short arc.  The R
+        # of a QR decomposition has the same information, without the loss.
+        R = np.linalg.qr(D, mode='r')
+        R_lin, R_mixed, R_quad = R[:3, :3], R[:3, 3:], R[3:, 3:]
+
+        if np.linalg.svd(R_quad, compute_uv=False)[1] < 1e-12 * np.linalg.norm(R):
+            # More than one conic goes through all the points, for example because
+            # they are on a line, or there are fewer than five different points.
+            return 'Points do not determine a unique conic'
 
         # Constraint matrix [eqn. 18] from [1]
         C1 = np.array([[0.0, 0.0, 2.0], [0.0, -1.0, 0.0], [2.0, 0.0, 0.0]])
 
-        try:
-            # Reduced scatter matrix [eqn. 29] from [1]
-            M = inv(C1) @ (S1 - S2 @ inv(S3) @ S2.T)
-        except np.linalg.LinAlgError:  # LinAlgError: Singular matrix
-            return 'Singular matrix from estimation'
+        # Reduced scatter matrix [eqn. 29] from [1].  R_quad.T @ R_quad is equal to
+        # S1 - S2 @ inv(S3) @ S2.T there.
+        M = inv(C1) @ R_quad.T @ R_quad
 
         # Find the eigenvalues and eigenvectors of M:  M @ a1 = lambda * a1, where
         # a1 = (a, b, c) [eqn. 28] from [1].  These are coefficients of the conic
@@ -931,8 +933,8 @@ class EllipseModel(_BaseModel):
         if 4 * a * c - b**2 < 1e-6:
             return 'Eigenvector constraints not met'
 
-        # a2 = (d, f, g) = -inv(S3) @ S2.T @ a1 [eqn. 24] from [1]
-        a2 = -inv(S3) @ S2.T @ a1
+        # a2 = (d, f, g), equivalent to [eqn. 24] from [1]
+        a2 = -np.linalg.solve(R_lin, R_mixed @ a1)
         d, f, g = a2.ravel()
 
         # Halve b, d and f, to match the form that [2] uses for an ellipse:

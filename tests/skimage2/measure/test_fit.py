@@ -437,6 +437,9 @@ def test_ellipse_parameter_stability(angle):
     (a_prime, b_prime) = ellipse_model.axis_lengths
     theta_prime = ellipse_model.theta
 
+    if angle in (0, 180) and abs(theta_prime - theta) > np.pi / 2:
+        # 0 and pi are the same axis.  Rounding can give either.
+        theta = np.pi - theta
     assert_almost_equal(theta_prime, theta)
     assert_almost_equal(a_prime, a)
     assert_almost_equal(b_prime, b)
@@ -755,6 +758,36 @@ def test_ellipse_model_points_on_parabola():
         x = rng.uniform(-1, 1, size=5)
         model = EllipseModel.from_estimate(np.stack([x, x**2], axis=1))
         assert isinstance(model, EllipseModel) or not model
+
+
+@pytest.mark.parametrize(
+    'dtype, arc_degrees, rtol', [(np.float64, 2, 1e-5), (np.float32, 30, 1e-2)]
+)
+def test_ellipse_model_short_arc(dtype, arc_degrees, rtol):
+    # Points on a short arc need an accurate fit, because small errors have a large
+    # effect on the ellipse.
+    center, axis_lengths = (10, 20), (60, 30)
+    for start in range(0, 360, 10):
+        t = np.deg2rad(start + np.linspace(0, arc_degrees, 50))
+        points = EllipseModel(center, axis_lengths, 0.5).predict_xy(t).astype(dtype)
+        model = EllipseModel.from_estimate(points)
+        assert model
+        assert_allclose(model.center, center, rtol=rtol)
+        assert_allclose(model.axis_lengths, axis_lengths, rtol=rtol)
+        assert_allclose(model.theta, 0.5, rtol=rtol)
+
+
+def test_ellipse_model_no_unique_conic():
+    # More than one conic goes through these points, so there is no best ellipse.
+    rng = np.random.default_rng(0)
+    for _ in range(50):
+        points = rng.uniform(0, 100, size=(4, 2))
+        repeated = points[[0, 1, 2, 3, 0, 1]]
+        on_line = points[0] + rng.uniform(-1, 1, size=(10, 1)) * points[1]
+        for data in (repeated, on_line):
+            model = EllipseModel.from_estimate(data)
+            assert not model
+            assert 'unique conic' in str(model)
 
 
 def test_ellipse_model_residuals():
